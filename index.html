@@ -1260,6 +1260,44 @@ function tube(r,len,mat,x,y,z,flat,sides=20){
   if(flat) m.rotation.z=Math.PI/2;
   m.position.set(x,y,z); scene.add(m); return m;
 }
+// The lobby chandelier: grab its big ring, pump, and it swings with you
+const chand=new THREE.Group(); chand.position.set(40,5,0); scene.add(chand);
+const held=[null,null], tilt={x:0,z:0,vx:0,vz:0};
+function poseChand(){chand.rotation.set(tilt.x,0,tilt.z); chand.updateMatrixWorld(true);}
+poseChand();
+function grabChand(i){
+  const at=hands[i].mesh.position, p=chand.worldToLocal(at.clone()), a=Math.atan2(p.x,p.z);
+  const ring=V(Math.sin(a),-1.4,Math.cos(a));
+  if(p.distanceTo(ring)>0.3) return false;
+  held[i]=ring; gripping[i]=chand.localToWorld(ring.clone()); pivot=i; prevRel=null;
+  hands[i].last.copy(gripping[i]); hands[i].mesh.position.copy(gripping[i]);
+  tilt.vz+=velocity.x*0.15; tilt.vx-=velocity.z*0.15; // your jump gives it a shove
+  if(ac){tone(330,0.25,0.12); swish(3000,1500,0.1,0.4);}
+  return true;
+}
+function updateChand(dt){
+  const mine=[0,1].filter(i=>held[i]&&gripping[i]);
+  const other=!mine.length&&party&&party.peers().find(p=>!p.sameTab&&nums(p.presence.ch,2));
+  if(other){ // someone else is swinging it: follow them
+    const k=Math.min(1,dt*12);
+    tilt.x+=(other.presence.ch[0]-tilt.x)*k; tilt.z+=(other.presence.ch[1]-tilt.z)*k; tilt.vx=tilt.vz=0;
+  } else {
+    let px=0, pz=0;
+    if(mine.length){const off=headPos.clone().sub(gripping[pivot]); px=off.x; pz=off.z;} // your weight drags it
+    tilt.vz+=(-5*tilt.z+2.5*px-0.5*tilt.vz)*dt; tilt.vx+=(-5*tilt.x-2.5*pz-0.5*tilt.vx)*dt;
+    tilt.z=THREE.MathUtils.clamp(tilt.z+tilt.vz*dt,-0.6,0.6); tilt.x=THREE.MathUtils.clamp(tilt.x+tilt.vx*dt,-0.6,0.6);
+  }
+  poseChand();
+  const carry=V();
+  for(const i of [0,1]){
+    if(!gripping[i]) held[i]=null;
+    if(!held[i]) continue;
+    const now=chand.localToWorld(held[i].clone());
+    if(i===pivot) carry.copy(now).sub(gripping[i]);
+    gripping[i].copy(now);
+  }
+  if(carry.lengthSq()) shiftRig(carry); // you ride along with the ring
+}
 function bar(x,y,z,width){
   tube(0.032,width,pipe,x,y,z,true);
   tube(0.0325,0.5,worn,x,y,z,true); // polished by hands
@@ -1290,17 +1328,18 @@ function orient(y,l){ // turn or tip everything around your eyes
 }
 function follow(dt){
   let want=0;
-  if(pivot>=0){const rod=gripping[pivot].clone().sub(headPos); want=Math.atan2(rod.z,rod.y);} // your head points at the bar
+  if(pivot>=0&&!held[pivot]){const rod=gripping[pivot].clone().sub(headPos); want=Math.atan2(rod.z,rod.y);} // your head points at the bar
   const off=Math.atan2(Math.sin(want-lean),Math.cos(want-lean)); // the short way round, so full loops work
   if(Math.abs(off)>1e-4) orient(heading,lean+off*(1-Math.exp(-(pivot>=0?12:5)*dt)));
 }
 const FLING=1.25, SWING_MAX=7.5;
 function grabBar(i){
   const at=hands[i].mesh.position, near3=V();
+  if(grabChand(i)) return true;
   for(const b of bars){
     b.closestPointToPoint(at,true,near3);
     if(near3.distanceTo(at)>0.22) continue;
-    gripping[i]=near3.clone(); pivot=i; prevRel=null;
+    held[i]=null; gripping[i]=near3.clone(); pivot=i; prevRel=null;
     hands[i].last.copy(near3); hands[i].mesh.position.copy(near3);
     if(ac){tone(330,0.25,0.12); swish(3000,1500,0.06,0.3);}
     return true;
@@ -1309,7 +1348,7 @@ function grabBar(i){
 }
 function releaseBar(i){
   if(!gripping[i]) return;
-  gripping[i]=null;
+  gripping[i]=null; held[i]=null;
   if(pivot!==i) return;
   prevRel=null;
   if(gripping[1-i]){pivot=1-i; return;}
@@ -1325,7 +1364,7 @@ function swing(dt){
   velocity.y-=5*dt; // gentler than real gravity, for a slower swing
   if(prevRel) velocity.addScaledVector(rel.clone().sub(prevRel).applyQuaternion(rig.quaternion),-3.5); // pumping your arm builds speed
   prevRel=rel;
-  velocity.x*=Math.exp(-6*dt); // you swing around the bar, not along it
+  if(!held[pivot]) velocity.x*=Math.exp(-6*dt); // you swing around the bar, not along it
   velocity.multiplyScalar(Math.exp(-0.08*dt)).clampLength(0,SWING_MAX);
   const from=headPos.clone().sub(anchor), len=from.length();
   const to=from.clone().addScaledVector(velocity,dt);
@@ -1816,13 +1855,14 @@ function checkTubes(){
   [[3.5,0x3d0c12],[3.25,0xb08a3e],[3.15,0x5a1219],[1.3,0xb08a3e],[1.2,0x26080c]].forEach(([r,color],i)=>
     {const m=paint('#'+color.toString(16).padStart(6,'0')); lobbyLit.push(m); mk(new THREE.CircleGeometry(r,48),m,40,0.004+i*0.003,0).rotation.x=-Math.PI/2;});
   // chandelier: two rings of candles
-  mk(new THREE.CylinderGeometry(0.02,0.02,1,6),metalDark,40,4.5,0);
+  const hangs=m=>{m.position.y-=0.35; chand.attach(m); return m;};
+  chand.attach(mk(new THREE.CylinderGeometry(0.02,0.02,1.4,6),metalDark,40,4.3,0));
   for(const [r,y,n] of [[1,3.95,12],[0.55,4.35,6]]){
-    mk(new THREE.TorusGeometry(r,0.035,6,40),metalDark,40,y,0).rotation.x=Math.PI/2;
+    hangs(mk(new THREE.TorusGeometry(r,0.035,6,40),metalDark,40,y,0)).rotation.x=Math.PI/2;
     for(let i=0;i<n;i++){
       const a=i/n*Math.PI*2, x=40+Math.sin(a)*r, z=Math.cos(a)*r;
-      mk(new THREE.CylinderGeometry(0.025,0.025,0.16,6),warm,x,y+0.09,z);
-      mk(new THREE.SphereGeometry(0.035,6,5),neon(0xffa030),x,y+0.2,z).scale.y=1.8;
+      hangs(mk(new THREE.CylinderGeometry(0.025,0.025,0.16,6),warm,x,y+0.09,z));
+      hangs(mk(new THREE.SphereGeometry(0.035,6,5),neon(0xffa030),x,y+0.2,z)).scale.y=1.8;
     }
   }
   // soft glows
@@ -1888,31 +1928,37 @@ function tiled(w,h,d,x,y,z,mat,tile=2.5){ // a solid whose texture repeats at re
   const uv=scene.children[scene.children.length-1].geometry.attributes.uv, size=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
   for(let i=0;i<24;i++){const [u,v]=size[i/4|0]; uv.setXY(i,uv.getX(i)*u/tile,uv.getY(i)*v/tile);}
 }
-tiled(30,1,30, 80,-0.5,0, floorTex); tiled(30,1,30, 80,5.5,0, roofTex,3);
-for(const e of [-1,1]){
-  tiled(30,5,1, 80,2.5,e*15.5, wallTex);
-  for(const z of [-8.1,8.1]) tiled(1,5,13.8, 80+e*15.5,2.5,z, wallTex);
-  tiled(1,1.9,2.4, 80+e*15.5,4.05,0, wallTex);
-  tiled(9,1,9, 80+e*19.5,-0.5,0, floorTex); tiled(8,1,9, 80+e*20,4.5,0, roofTex,3);
-  tiled(1,4,9, 80+e*24.5,2,0, wallTex);
-  for(const z of [-4.5,4.5]) tiled(8,4,1, 80+e*20,2,z, wallTex);
-  tiled(1.4,1.4,1.4, 80+e*22.5,0.7,e*2.6, woodTex,1.4); tiled(1,1,1, 80+e*21,0.5,-e*2.8, woodTex,1);
-  tiled(1,4,1, 80+e*20,2,0, wallTex);
+tiled(51,1,51, 100,-0.5,0, floorTex); tiled(51,1,51, 100,5.5,0, roofTex,3);
+// east, west, north, south: u points out through that wall, v runs along it
+const SIDES=[[1,0],[-1,0],[0,1],[0,-1]];
+const at=([ux,uz],u,v)=>[100+ux*u-uz*v, uz*u+ux*v];
+function sideBox(side,du,h,dv,u,y,v,mat,tile){
+  const [x,z]=at(side,u,v);
+  tiled(side[0]?du:dv,h,side[0]?dv:du, x,y,z, mat,tile);
 }
-const bunkerLight=new THREE.PointLight(0xffd9a0,0.35,40); bunkerLight.position.set(80,4,0); scene.add(bunkerLight);
+for(const s of SIDES){
+  for(const v of [-13.85,13.85]) sideBox(s,1,5,25.3, 26,2.5,v, wallTex);
+  sideBox(s,1,1.9,2.4, 26,4.05,0, wallTex);
+  sideBox(s,15,1,15, 33,-0.5,0, floorTex); sideBox(s,14,1,15, 33.5,4.5,0, roofTex,3);
+  sideBox(s,1,4,15, 41,2,0, wallTex);
+  for(const v of [-7.5,7.5]) sideBox(s,14,4,1, 33.5,2,v, wallTex);
+  sideBox(s,1.4,1.4,1.4, 38,0.7,4.5, woodTex,1.4); sideBox(s,1,1,1, 35,0.5,-4.5, woodTex,1);
+  for(const v of [-3,3]) sideBox(s,1,4,1, 34,2,v, wallTex);
+}
+const bunkerLight=new THREE.PointLight(0xffd9a0,0.35,60); bunkerLight.position.set(100,4,0); scene.add(bunkerLight);
 // cover: [width, height, depth, x, z]
 for(const [w,h,d,x,z] of [[9,5,0.7,-7,-5],[9,5,0.7,7,5],[0.7,5,8,4,-10],[0.7,5,8,-4,10],[5,5,0.7,9,-4],[5,5,0.7,-9,4],[1.2,5,1.2,-10,-11],[1.2,5,1.2,10,11],[1.2,5,1.2,0,-6],[1.2,5,1.2,0,6]])
-  tiled(w,h,d, 80+x,h/2,z, wallTex);
+  tiled(w,h,d, 100+x*1.7,h/2,z*1.7, wallTex);
 for(const [size,x,y,z] of [[1.5,0,0.75,0],[1.6,11,0.8,-12],[1.6,-11,0.8,12],[1.4,12.5,0.7,0],[1,12.5,1.9,0],[1.4,-12.5,0.7,0],[1.6,-8,0.8,-12]])
-  tiled(size,size,size, 80+x,y,z, woodTex,size);
+  tiled(size,size,size, 100+x*1.7,y,z*1.7, woodTex,size);
 // sandbag walls: [x, z, length, turned]
 const bags=[];
-for(const [x,z,len,turned] of [[-3,-2,3,0],[3,2,3,0],[-8,-1,3,1],[8,1,3,1],[5,11,3.5,0],[-5,-11,3.5,0]]){
-  solid(turned?0.6:len,1.05,turned?len:0.6, 80+x,0.525,z, hidden);
+for(const [x,z,len,turned] of [[-3,-2,3,0],[3,2,3,0],[-8,-1,3,1],[8,1,3,1],[5,11,3.5,0],[-5,-11,3.5,0]].map(([x,z,len,turned])=>[x*1.7,z*1.7,len,turned])){
+  solid(turned?0.6:len,1.05,turned?len:0.6, 100+x,0.525,z, hidden);
   solids[solids.length-1].mat=burlap;
   for(let row=0;row<4;row++) for(let i=0;i<len/0.5-(row%2);i++){
     const t=-len/2+0.25+i*0.5+(row%2)*0.25;
-    bags.push([80+x+(turned?0:t),0.14+row*0.26,z+(turned?t:0),turned]);
+    bags.push([100+x+(turned?0:t),0.14+row*0.26,z+(turned?t:0),turned]);
   }
 }
 const sacks=new THREE.InstancedMesh(new THREE.SphereGeometry(1,10,7),burlap,bags.length), sack=new THREE.Object3D();
@@ -1927,30 +1973,27 @@ const bulb=new THREE.MeshBasicMaterial({color:0xffe2a8});
 const pool=new THREE.MeshBasicMaterial({color:0x3a2c14,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1});
 {const c=document.createElement('canvas'); c.width=c.height=128; const g=c.getContext('2d'), l=g.createRadialGradient(64,64,0,64,64,64);
  l.addColorStop(0,'#fff'); l.addColorStop(1,'#000'); g.fillStyle=l; g.fillRect(0,0,128,128); pool.map=new THREE.CanvasTexture(c);}
-for(const x of [-10,0,10]) for(const z of [-10,0,10]){
-  deco(new THREE.CylinderGeometry(0.015,0.015,0.9,5),metalDark,80+x,4.55,z);
-  deco(new THREE.ConeGeometry(0.35,0.3,12,1,true),metalDark,80+x,4,z).material.side=THREE.DoubleSide;
-  deco(new THREE.SphereGeometry(0.11,10,8),bulb,80+x,3.88,z);
-  deco(new THREE.PlaneGeometry(7,7),pool,80+x,0.01,z).rotation.x=-Math.PI/2;
+for(const x of [-17,0,17]) for(const z of [-17,0,17]){
+  deco(new THREE.CylinderGeometry(0.015,0.015,0.9,5),metalDark,100+x,4.55,z);
+  deco(new THREE.ConeGeometry(0.35,0.3,12,1,true),metalDark,100+x,4,z).material.side=THREE.DoubleSide;
 }
 // Doors: survivors slap the button to open or close. Raddish has to break them with 3 hits
 const hazard=paint('#c8a018',g=>{g.fillStyle='#181818'; for(let x=-256;x<256;x+=64){g.beginPath(); g.moveTo(x,256); g.lineTo(x+32,256); g.lineTo(x+288,0); g.lineTo(x+256,0); g.fill();}});
 const btnMat=new THREE.MeshBasicMaterial({color:0xd03028});
-const doors=[-1,1].map(e=>{
-  const x=80+e*15.1, g=new THREE.Group(); scene.add(g);
+const doors=SIDES.map(side=>{
+  const [x,z]=at(side,25.6,0), frame=new THREE.Group(), g=new THREE.Group();
+  frame.position.set(x,0,z); frame.rotation.y=Math.atan2(-side[1],side[0]); frame.add(g); scene.add(frame);
   const add=(geo,mat,px,py,pz)=>{const m=deco(geo,mat,px,py,pz); g.add(m); return m;};
   add(new THREE.BoxGeometry(0.18,3.1,2.4),metal,0,0,0);
-  for(const side of [-0.1,0.1]){
-    for(const y of [-1.3,1.3]) add(new THREE.BoxGeometry(0.02,0.25,2.4),hazard,side,y,0);
-    add(new THREE.TorusGeometry(0.42,0.055,8,20),metalDark,side*1.7,0,0).rotation.y=Math.PI/2;
-    for(const r of [0,Math.PI/2]) add(new THREE.BoxGeometry(0.05,0.82,0.06),metalDark,side*1.7,0,0).rotation.x=r;
+  for(const face of [-0.1,0.1]){
+    for(const y of [-1.3,1.3]) add(new THREE.BoxGeometry(0.02,0.25,2.4),hazard,face,y,0);
+    add(new THREE.TorusGeometry(0.42,0.055,8,20),metalDark,face*1.7,0,0).rotation.y=Math.PI/2;
+    for(const r of [0,Math.PI/2]) add(new THREE.BoxGeometry(0.05,0.82,0.06),metalDark,face*1.7,0,0).rotation.x=r;
   }
-  const box=new THREE.Box3().setFromCenterAndSize(V(x,1.55,0),V(0.3,3.1,2.4));
-  const buttons=[80+e*14.92,80+e*16.08].map(bx=>{deco(new THREE.BoxGeometry(0.14,0.28,0.28),btnMat,bx,1.2,1.6); return V(bx,1.2,1.6);});
-  deco(new THREE.SphereGeometry(0.13,10,8),bulb,80+e*18.5,3.85,0); // lamp in the room behind
-  deco(new THREE.PlaneGeometry(7,7),pool,80+e*19.5,0.01,0).rotation.x=-Math.PI/2;
+  const box=new THREE.Box3().setFromCenterAndSize(V(x,1.55,z),V(side[0]?0.3:2.4,3.1,side[0]?2.4:0.3));
+  const buttons=[25.42,26.58].map(u=>{const [bx,bz]=at(side,u,1.6); deco(new THREE.BoxGeometry(0.14,0.28,0.28),btnMat,bx,1.2,bz).rotation.y=frame.rotation.y; return V(bx,1.2,bz);});
   solids.push(box);
-  return {e,x,g,box,buttons,shape:'',pressed:false,hitAt:0};
+  return {mid:V(x,1.5,z),g,box,buttons,shape:'',pressed:false,hitAt:0};
 });
 // Metal sounds, quieter the farther you are from them
 function voice(type,from,to,vol,len,delay=0){
@@ -1961,7 +2004,7 @@ function voice(type,from,to,vol,len,delay=0){
 }
 const clang=(v,delay)=>[180,427,683,1130].forEach((f,i)=>voice('triangle',f,f*0.98,v/(i+1),0.9-i*0.15,delay));
 function doorSound(d,shape){
-  const v=0.6/(1+headPos.distanceTo(V(d.x,1.5,0))*0.12);
+  const v=0.6/(1+headPos.distanceTo(d.mid)*0.12);
   if(shape==='broken'){clang(v,0); clang(v*0.8,0.22); voice('sine',90,30,v,0.7); swish(2500,150,0.6,v);}
   else if(shape==='open'){voice('sawtooth',130,310,v*0.18,0.7); swish(400,900,0.6,v*0.5);}
   else if(shape==='shut0'){voice('sawtooth',300,120,v*0.18,0.4); clang(v*0.5,0.4); voice('sine',80,40,v,0.3,0.4);}
@@ -1987,15 +2030,15 @@ function showDoor(d,open,hits){
   if(shape===d.shape) return;
   if(d.shape&&ac&&where==='bunker') doorSound(d,shape);
   d.shape=shape; d.g.rotation.set(0,0,0);
-  if(shape==='broken'){d.g.position.set(d.x+d.e*1.9,0.1,0); d.g.rotation.z=Math.PI/2;}
-  else if(open){d.g.position.set(d.x+d.e*1.3,1.55,-1.3); d.g.rotation.y=Math.PI/2;}
-  else {d.g.position.set(d.x,1.55,0); d.g.rotation.x=hits*0.035;} // dented
+  if(shape==='broken'){d.g.position.set(1.9,0.1,0); d.g.rotation.z=Math.PI/2;}
+  else if(open){d.g.position.set(1.3,1.55,-1.3); d.g.rotation.y=Math.PI/2;}
+  else {d.g.position.set(0,1.55,0); d.g.rotation.x=hits*0.035;} // dented
   const i=solids.indexOf(d.box), blocks=shape[0]==='s';
   if(blocks&&i<0) solids.push(d.box);
   if(!blocks&&i>=0) solids.splice(i,1);
 }
 doors.forEach(d=>showDoor(d,0,0));
-let presses=[0,0], knocks=[0,0], pressSeen={};
+let presses=[0,0,0,0], knocks=[0,0,0,0], pressSeen={};
 function hitDoor(d,i){
   if(!d.shape.startsWith('shut')||performance.now()<d.hitAt) return;
   d.hitAt=performance.now()+700; knocks[i]++;
@@ -2005,7 +2048,7 @@ let where='home';
 function go(map,killerSide){
   where=map;
   const r=()=>Math.random()*2-1;
-  const [x,z]=map==='lobby'?[40+r(),r()]:map==='bunker'?[80+r()*1.2,killerSide?-13.5:13.5]:[0,-4];
+  const [x,z]=map==='lobby'?[40+r(),r()]:map==='bunker'?[100+r()*1.2,killerSide?-23:23]:[0,-4];
   gripping.fill(null); grabs.fill(null); pivot=-1; orient(heading,0);
   shiftRig(V(x-headPos.x,-rig.position.y,z-headPos.z)); reset();
   if(map==='home') pc.position.set(0,0,0); else pc.position.set(37.5,0,0.9);
@@ -2074,7 +2117,7 @@ function feelPain(d){ // d: 0 unhurt, 1 out
 }
 
 // Rounds. The player who has been in the room longest runs the game
-const fresh=()=>({p:'wait',end:0,pick:'',ids:[],names:[],dead:[],hurt:{},open:[0,0],door:[0,0],n:0,win:''});
+const fresh=()=>({p:'wait',end:0,pick:'',ids:[],names:[],dead:[],hurt:{},open:[0,0,0,0],door:[0,0,0,0],lamps:0,n:0,win:''});
 let game=fresh(), joinedAt=0, victims={}, shown={}, lastBlade=null, lastFly=null;
 const HP=30, PUNCH=3, SWING=6, THROW=10, lastFist=[null,null], punchedAt={}, struck=new Set(); // struck: who this throw has already hit
 function gameTick(dt){
@@ -2095,7 +2138,7 @@ function gameTick(dt){
           game.names=all.map(p=>p.sameTab?myName:String(p.presence.n||'Player').slice(0,12));
           game.pick=game.ids[Math.random()*all.length|0];
         }
-        if(now>=game.end){const p=all.find(p=>p.peer===game.pick); game.kind=(p.sameTab?killerType:p.presence.kt)==='hang'?'Hanger':'Raddish'; start('round',180000); game.dead=[]; game.hurt={}; game.open=[0,0]; game.door=[0,0]; game.n++;}
+        if(now>=game.end){const p=all.find(p=>p.peer===game.pick); game.kind=(p.sameTab?killerType:p.presence.kt)==='hang'?'Hanger':'Raddish'; start('round',180000); game.dead=[]; game.hurt={}; game.open=[0,0,0,0]; game.door=[0,0,0,0]; game.lamps=0; game.n++;}
       }
     } else if(game.p==='round'){
       const k=all.find(p=>p.peer===game.pick);
@@ -2115,17 +2158,20 @@ function gameTick(dt){
   }
   if(game.p==='round') for(const p of all){
     const q=p.sameTab?presses:p.presence.rv===game.n&&p.presence.dp;
-    if(nums(q,2)) q.forEach((n,i)=>{
+    if(nums(q,4)) q.forEach((n,i)=>{
       const key=p.peer+i;
       if(host.sameTab&&(n-(pressSeen[key]||0))%2) game.open[i]^=1;
       pressSeen[key]=n;
     });
     const h=p.peer===game.pick&&(p.sameTab?knocks:p.presence.rv===game.n&&p.presence.dh);
-    if(host.sameTab&&nums(h,2)) game.door=game.door.map((v,i)=>Math.max(v,h[i]));
+    const lb=p.peer===game.pick&&(p.sameTab?broke:p.presence.rv===game.n&&p.presence.lb);
+    if(host.sameTab&&Number.isInteger(lb)) game.lamps|=lb&8191;
+    if(host.sameTab&&nums(h,4)) game.door=game.door.map((v,i)=>Math.max(v,h[i]));
   }
+  showLamps();
   doors.forEach((d,i)=>game.p==='round'?showDoor(d,game.open[i],game.door[i]):showDoor(d,0,0));
   const playing=game.p==='round' &&game.ids.includes(me)&&!game.dead.includes(me);
-  if(playing&&where!=='bunker'){victims={}; shown={}; lastFist.fill(null); presses=[0,0]; knocks=[0,0]; pressSeen={}; lastBlade=lastFly=null; setKiller(me===game.pick); go('bunker',killer);}
+  if(playing&&where!=='bunker'){victims={}; shown={}; lastFist.fill(null); presses=[0,0,0,0]; knocks=[0,0,0,0]; broke=0; pressSeen={}; lastBlade=lastFly=null; setKiller(me===game.pick); go('bunker',killer);}
   if(!playing&&where==='bunker'){setKiller(false); go('lobby');}
   if(game.p==='round') for(const id of game.ids){
     const dmg=game.hurt[id]||0;
@@ -2160,6 +2206,7 @@ function gameTick(dt){
       if(thrown) struck.add(id);
     }
   }
+  if(playing&&killer&&dt>0) smashLamps();
   if(playing&&killer&&dt>0) hands.forEach((h,i)=>{
     const rel=h.target.clone().sub(headPos), speed=lastFist[i]?rel.distanceTo(lastFist[i])/dt:0;
     lastFist[i]=rel;
@@ -2186,7 +2233,7 @@ function gameTick(dt){
   }
   feelPain(playing&&!killer?(game.hurt[me]||0)/HP:0);
   drawHud(me);
-  return {yk:yankMsg,hk:hooked&&hooked.id?[hooked.id,...round(hookPoint().toArray())]:null,dp:[...presses],dh:[...knocks],j:joinedAt,rv:game.n,v:victims,G:host.sameTab?{p:game.p,left:Math.max(0,Math.round(game.end-now)),pick:game.pick,ids:game.ids,names:game.names,dead:game.dead,hurt:game.hurt,open:game.open,door:game.door,kind:game.kind,n:game.n,win:game.win}:null};
+  return {yk:yankMsg,hk:hooked&&hooked.id?[hooked.id,...round(hookPoint().toArray())]:null,dp:[...presses],dh:[...knocks],lb:broke,ch:held.some(Boolean)?[tilt.x,tilt.z]:null,j:joinedAt,rv:game.n,v:victims,G:host.sameTab?{p:game.p,left:Math.max(0,Math.round(game.end-now)),pick:game.pick,ids:game.ids,names:game.names,dead:game.dead,hurt:game.hurt,open:game.open,door:game.door,lamps:game.lamps,kind:game.kind,n:game.n,win:game.win}:null};
 }
 
 for(const [kind,list] of [['metal',[metal,metalDark,hidden]],['concrete',[concrete,wallTex,floorTex,roofTex]],['wood',[crate,woodTex]],['sand',[burlap]]])
@@ -2194,7 +2241,54 @@ for(const [kind,list] of [['metal',[metal,metalDark,hidden]],['concrete',[concre
 doors.forEach(d=>d.box.mat=metal);
 
 // Dim bunker: anything past x=60 is dark except near a lamp. Worked out per pixel, cheap enough for a headset
+// Last man standing: the bunker goes dark and red, with a clock and a far-off alarm
+const lmsGlow={value:-1}; // -1 off, otherwise the strength of the red pulse
+let lmsBeat=0, lmsTicks=0, lmsSaved=null;
+function lastStanding(){
+  const on=!!party&&where==='bunker'&&game.p==='round'&&game.ids.length>2&&game.ids.filter(id=>id!==game.pick&&!game.dead.includes(id)).length===1;
+  const now=performance.now();
+  lmsGlow.value=on?0.55+0.45*Math.sin(now/1000*Math.PI):-1;
+  const lights=scene.children.filter(o=>o.isHemisphereLight||o.isDirectionalLight);
+  if(!lmsSaved) lmsSaved=lights.map(l=>l.intensity);
+  lights.forEach((l,i)=>{l.intensity=lmsSaved[i]*(on?0.5:1); if(l.isHemisphereLight) l.color.set(on?0xff3020:0xffffff);});
+  if(!on||!ac||now<lmsBeat) return;
+  lmsBeat=now+1000; lmsTicks++;
+  voice('square',lmsTicks%2?2100:1600,900,0.035,0.04); // tick, tock
+  if(lmsTicks%2) voice('sawtooth',520,700,0.025,0.8,0.1); // faint alarm
+}
+// Lamps: nine in the main room, one in each door room. Killers can smash them
+const LAMPS=[];
+for(const x of [-17,0,17]) for(const z of [-17,0,17]) LAMPS.push([100+x,z]);
+SIDES.forEach(s=>LAMPS.push(at(s,31,0)));
+const lampState=LAMPS.map(([x,z])=>V(x,z,1));
+const lampParts=LAMPS.map(([x,z],i)=>{
+  const glass=deco(new THREE.SphereGeometry(0.13,10,8),bulb,x,3.86,z);
+  const spill=deco(new THREE.PlaneGeometry(10,10),pool,x,0.015,z); spill.rotation.x=-Math.PI/2;
+  return [glass,spill];
+});
+let broke=0, shownLamps=0, lampPrev=null;
+function smashLamps(){ // the blade or hook, held or flying, and bare fists
+  const a=axeState;
+  const end=a.mode==='held'?tip.clone().applyQuaternion(axe.quaternion).add(axe.position):a.pos.clone();
+  const line=new THREE.Line3(lampPrev&&lampPrev.distanceTo(end)<3?lampPrev:end,end), near=V();
+  lampPrev=end;
+  LAMPS.forEach(([x,z],i)=>{
+    const p=V(x,3.9,z);
+    if(line.closestPointToPoint(p,true,near).distanceTo(p)<0.5||hands.some(h=>h.mesh.position.distanceTo(p)<0.3)) broke|=1<<i;
+  });
+}
+function showLamps(){
+  const mask=game.p==='round'?(game.lamps|broke):0;
+  if(mask===shownLamps) return;
+  lampState.forEach((l,i)=>{
+    const out=mask>>i&1;
+    if(out&&!(shownLamps>>i&1)&&ac&&where==='bunker'){const v=0.5/(1+headPos.distanceTo(V(l.x,3.9,l.y))*0.1); swish(6000,1500,0.25,v); voice('triangle',2600,900,v*0.3,0.2);}
+    l.z=out?0:1; lampParts[i].forEach(m=>m.visible=!out);
+  });
+  shownLamps=mask;
+}
 function lampLit(shader){
+  shader.uniforms.lmsGlow=lmsGlow; shader.uniforms.lamps={value:lampState};
   shader.vertexShader='varying vec3 vLampPos;\n'+shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
   vec4 lp=vec4(transformed,1.0);
   #ifdef USE_INSTANCING
@@ -2202,12 +2296,15 @@ function lampLit(shader){
   #endif
   vLampPos=(modelMatrix*lp).xyz;`);
   shader.fragmentShader=`varying vec3 vLampPos;
+  uniform float lmsGlow;
+  uniform vec3 lamps[13];
   float glowAt(vec3 p,float s){vec3 d=vLampPos-p; return exp(-dot(d,d)/s);}
-  float lamp(float x,float z){vec3 d=vLampPos-vec3(x,3.85,z); d.y*=0.6; return exp(-dot(d,d)/13.0);}
-  `+shader.fragmentShader.replace('#include <tonemapping_fragment>',`if(vLampPos.x>60.0){
-    float l=lamp(61.5,0.0)+lamp(98.5,0.0);
-    for(int i=-1;i<2;i++) for(int j=-1;j<2;j++) l+=lamp(80.0+float(i)*10.0,float(j)*10.0);
-    gl_FragColor.rgb*=vec3(0.13,0.14,0.17)+vec3(1.25,1.0,0.68)*min(l,1.1);
+  float lamp(float x,float z){vec3 d=vLampPos-vec3(x,3.85,z); d.y*=0.6; return exp(-dot(d,d)/34.0);}
+  `+shader.fragmentShader.replace('#include <tonemapping_fragment>',`if(vLampPos.x>50.0){
+    float l=0.0;
+    for(int i=0;i<13;i++) l+=lamps[i].z*lamp(lamps[i].x,lamps[i].y);
+    if(lmsGlow>=0.0) gl_FragColor.rgb=gl_FragColor.rgb*(vec3(0.3,0.025,0.02)+vec3(2.6,0.12,0.08)*sqrt(min(l,1.0))*lmsGlow)+vec3(0.025,0.0,0.0)*lmsGlow;
+    else gl_FragColor.rgb*=vec3(0.13,0.14,0.17)+vec3(1.25,1.0,0.68)*min(l,1.1);
   } else if(vLampPos.x>30.0){
     vec3 c=vec3(0.07,0.07,0.1);
     c+=vec3(1.3,0.9,0.55)*glowAt(vec3(40.0,4.0,0.0),11.0); // chandelier
@@ -2260,8 +2357,8 @@ renderer.setAnimationLoop((time,frame)=>{
     if(!started){
       hands.forEach((h,i)=>{if(!h.target.lengthSq()) h.target.copy(headPos).add(V(i?0.25:-0.25,-0.4,-0.2));});
       reset(); started=true;
-    } else if(dt>0){ if(pivot>=0) swing(dt); else {rigidbody(dt); locomotion(dt);} follow(dt); wind(velocity.length()); gust(dt); }
-    place(); if(dt>0){updateAxe(dt); tether(dt); updateHook(dt); checkSlap(); checkTubes(); checkPoke(); syncPlayers(dt); ambience(); updateDummies(dt); playerFace();}
+    } else if(dt>0){ updateChand(dt); if(pivot>=0) swing(dt); else {rigidbody(dt); locomotion(dt);} follow(dt); wind(velocity.length()); gust(dt); }
+    place(); if(dt>0){updateAxe(dt); tether(dt); updateHook(dt); checkSlap(); checkTubes(); checkPoke(); syncPlayers(dt); ambience(); lastStanding(); updateDummies(dt); playerFace();}
   }
   renderer.render(scene,camera);
 });
@@ -2281,7 +2378,7 @@ btn.onclick=async()=>{
   try{
     const session=await navigator.xr.requestSession('immersive-vr',{optionalFeatures:['local-floor']});
     session.addEventListener('end',()=>{
-      started=false; hooked=null; leaveParty(); ambience(); status='Press CODE to join friends'; drawPc(); syncPlayers(); wind(0); setKiller(killer); hands[1].quat.identity(); gusts.visible=false; rig.position.set(0,0,-4); rig.rotation.set(0,0,0); heading=lean=0;
+      started=false; hooked=null; leaveParty(); ambience(); status='Press CODE to join friends'; drawPc(); syncPlayers(); lastStanding(); wind(0); setKiller(killer); hands[1].quat.identity(); gusts.visible=false; rig.position.set(0,0,-4); rig.rotation.set(0,0,0); heading=lean=0;
       camera.position.set(0,1.6,0); camera.quaternion.identity();
       document.getElementById('ui').hidden=false;
     });
