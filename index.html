@@ -1,5 +1,5 @@
 <!doctype html>
-    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta charset="utf-8">
 <title>Mirror Box</title>
 <meta name="claude:search" content="A WebXR VR game in a big box with a mirror. You move by pushing off surfaces with your hands, like Gorilla Tag, and your avatar is a grey low-poly head and two hands.">
@@ -2090,7 +2090,12 @@ const keys=[];
   keys.push({c,x:12+i*100+(10-row.length)*50,y:210+j*85,w:96,h:81})));
 keys.push({c:'DEL',x:12,y:555,w:250,h:75},{c:'LEAVE',x:387,y:555,w:250,h:75},{c:'OK',x:762,y:555,w:250,h:75},
   {c:'NAME',x:12,y:12,w:150,h:70,tab:true},{c:'CODE',x:170,y:12,w:150,h:70,tab:true},{c:'SETTINGS',x:328,y:12,w:230,h:70,tab:true});
-const cheeseKey={x:212,y:240,w:600,h:110};
+const cheeseKey={x:212,y:215,w:600,h:100};
+// chase music settings: an on/off switch, and a button to hear each killer's theme
+const musicKey={x:212,y:395,w:600,h:80};
+const hearKeys=[['RADDISH','Raddish'],['HANGER','Hanger'],['MIMIC','Mimic'],['LAST ONE','Last']].map(([text,kind],i)=>({c:'HEAR',text,kind,x:29+i*245,y:535,w:230,h:80}));
+let musicOn=true, preview=null;
+try{musicOn=localStorage.getItem('mirrorbox-music')!=='0';}catch(e){}
 // Cheese blood: swaps the colours on this headset only; nothing is sent to other players
 let cheese=false;
 try{cheese=localStorage.getItem('mirrorbox-cheese')==='1';}catch(e){}
@@ -2136,7 +2141,12 @@ function drawPc(){
     pg.fillText('Settings',512,150);
     pg.fillStyle=cheese?'#d99a00':'#465466'; pg.fillRect(cheeseKey.x,cheeseKey.y,cheeseKey.w,cheeseKey.h);
     pg.fillStyle='#fff'; pg.fillText('CHEESE BLOOD: '+(cheese?'ON':'OFF'),512,cheeseKey.y+cheeseKey.h/2);
-    pg.font='28px system-ui,sans-serif'; pg.fillText('Only changes what you see',512,420);
+    pg.font='28px system-ui,sans-serif'; pg.fillText('Only changes what you see',512,345);
+    pg.font='bold 40px system-ui,sans-serif';
+    pg.fillStyle=musicOn?'#3d7bd9':'#465466'; pg.fillRect(musicKey.x,musicKey.y,musicKey.w,musicKey.h);
+    pg.fillStyle='#fff'; pg.fillText('MUSIC: '+(musicOn?'ON':'OFF'),512,musicKey.y+musicKey.h/2);
+    for(const k of hearKeys){pg.fillStyle='#55282a'; pg.fillRect(k.x,k.y,k.w,k.h); pg.fillStyle='#fff'; pg.fillText(k.text,k.x+k.w/2,k.y+k.h/2);}
+    pg.font='28px system-ui,sans-serif'; pg.fillText('Hear a theme',512,510);
   }else{
     pg.fillText((field==='name'?'Name: ':'Join code: ')+typed+'_',512,128);
     pg.font='28px system-ui,sans-serif';
@@ -2177,10 +2187,12 @@ async function joinCode(code){
 }
 let keyAt=0;
 function typeKey(u,v){
-  const x=u*1024, y=(1-v)*640, k=(field==='settings'?[...keys.filter(k=>k.tab),{c:'CHEESE',...cheeseKey}]:keys).find(k=>x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h);
+  const x=u*1024, y=(1-v)*640, k=(field==='settings'?[...keys.filter(k=>k.tab),{c:'CHEESE',...cheeseKey},{c:'MUSIC',...musicKey},...hearKeys]:keys).find(k=>x>=k.x&&x<k.x+k.w&&y>=k.y&&y<k.y+k.h);
   if(!k||performance.now()-keyAt<180) return;
   keyAt=performance.now(); if(ac) tone(700,0.1,0.05);
-  if(k.c==='CHEESE') setCheese(!cheese);
+  if(k.c==='MUSIC'){musicOn=!musicOn; preview=null; try{localStorage.setItem('mirrorbox-music',musicOn?'1':'0');}catch(e){} drawPc();}
+  else if(k.c==='HEAR'){preview=preview&&preview.kind===k.kind?null:{kind:k.kind,since:performance.now()}; chase.theme=null;} // press again to stop
+  else if(k.c==='CHEESE') setCheese(!cheese);
   else if(k.c==='SETTINGS') field='settings';
   else if(k.c==='NAME'||k.c==='CODE'){field=k.c.toLowerCase(); typed=field==='name'?myName:codeIn;}
   else if(k.c==='DEL') typed=typed.slice(0,-1);
@@ -2245,7 +2257,7 @@ function tagFor(d){
 const barCanvas=document.createElement('canvas'); barCanvas.width=256; barCanvas.height=80;
 const bg=barCanvas.getContext('2d'), barTex=new THREE.CanvasTexture(barCanvas);
 const coolBar=new THREE.Mesh(new THREE.PlaneGeometry(0.4,0.125),new THREE.MeshBasicMaterial({map:barTex,transparent:true,depthTest:false,depthWrite:false}));
-coolBar.position.set(0.3,-0.27,-1.3); coolBar.renderOrder=1000; coolBar.visible=false; camera.add(coolBar);
+coolBar.position.set(0,-0.46,-1.3); coolBar.renderOrder=1000; coolBar.visible=false; camera.add(coolBar); // sits under the HP bar
 let barText='';
 function drawCoolBar(now){
   coolBar.visible=!killer&&(where==='bunker'||fighter);
@@ -2590,6 +2602,170 @@ for(const s of SIDES){
   sideBox(s,1.4,1.4,1.4, 38,0.7,4.5, woodTex,1.4); sideBox(s,1,1,1, 35,0.5,-4.5, woodTex,1);
   for(const v of [-3,3]) sideBox(s,1,4,1, 34,2,v, wallTex);
 }
+// Maps for a round. Forest: its own moonlit wood, with no bunker in it
+const MAPS={bunker:'Bunker',forest:'Forest'};
+const forest=new THREE.Group(); forest.visible=false; scene.add(forest);
+const forestSolids=[];
+{
+  let seed=7; const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647; // the same wood on every headset
+  // every texture is painted here, so the game stays one file
+  const tex=(w,h,draw,rx=1,ry=1)=>{
+    const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'));
+    const t=new THREE.CanvasTexture(c); t.wrapS=t.wrapT=THREE.RepeatWrapping; t.repeat.set(rx,ry); t.anisotropy=4; return t;
+  };
+  const pick=list=>list[rnd()*list.length|0];
+  const strokes=(g,n,colours,len,width,W,H,lean=Math.PI*2,base=0)=>{
+    g.lineCap='round';
+    for(let i=0;i<n;i++){
+      const x=rnd()*W, y=rnd()*H, a=base+(rnd()-0.5)*lean, l=len*(0.5+rnd());
+      g.strokeStyle=pick(colours); g.lineWidth=width*(0.5+rnd()); g.beginPath(); g.moveTo(x,y); g.lineTo(x+Math.cos(a)*l,y+Math.sin(a)*l); g.stroke();
+    }
+  };
+  const blots=(g,n,colours,r,W,H)=>{for(let i=0;i<n;i++){g.fillStyle=pick(colours); g.beginPath(); g.ellipse(rnd()*W,rnd()*H,r*(0.3+rnd()),r*(0.3+rnd())*0.6,rnd()*3,0,Math.PI*2); g.fill();}};
+  const soil=tex(512,512,g=>{ // dirt, moss, fallen leaves, needles and pebbles
+    g.fillStyle='#1b1d14'; g.fillRect(0,0,512,512);
+    blots(g,500,['#232616','#14160f','#2a2318','#1d2a17'],22,512,512);
+    blots(g,900,['#3a2c19','#4a3620','#2c2414','#38381e'],5,512,512);
+    strokes(g,2600,['#2f4220','#3c5228','#22331a','#57492c'],9,1.4,512,512);
+    blots(g,160,['#4b4c49','#5d5e58','#343532'],3,512,512);
+  },22,22);
+  const bark=tex(128,256,g=>{
+    g.fillStyle='#33261b'; g.fillRect(0,0,128,256);
+    strokes(g,380,['#1a120c','#241a12','#4a3727','#5a4531'],26,3,128,256,0.35,Math.PI/2);
+    blots(g,40,['#2e3a22','#3b4a2a'],6,128,256);
+  },2,2);
+  const needles=tex(256,256,g=>{ // ragged boughs: clear between the tips
+    g.fillStyle='#1b3a25'; g.fillRect(0,0,256,256);
+    for(let x=0;x<256;x+=13){
+      const tip=170+rnd()*84;
+      g.strokeStyle='#1d2c1c'; g.lineWidth=3; g.beginPath(); g.moveTo(x,0); g.lineTo(x+(rnd()-0.5)*16,tip); g.stroke();
+      for(let y=0;y<tip;y+=5) for(const e of [-1,1]){
+        const l=(8+rnd()*13)*(1-y/tip*0.55);
+        g.strokeStyle=pick(['#16321f','#1f4229','#2c5434','#10261a','#3a6140']); g.lineWidth=2.4;
+        g.beginPath(); g.moveTo(x,y); g.lineTo(x+e*l,y+l*0.7); g.stroke();
+      }
+    }
+    g.fillStyle='#132a1c'; g.fillRect(0,0,256,70);
+  },3,1);
+  const blade=tex(128,128,g=>{
+    for(let i=0;i<46;i++){
+      const x=24+rnd()*80, tip=x+(rnd()-0.5)*56, top=10+rnd()*70;
+      g.fillStyle=pick(['#36502a','#46632f','#2b4022','#60703a']);
+      g.beginPath(); g.moveTo(x-3,128); g.quadraticCurveTo(x,(128+top)/2,tip,top); g.lineTo(x+3,128); g.fill();
+    }
+  });
+  const stone=tex(256,256,g=>{
+    g.fillStyle='#4a4d4b'; g.fillRect(0,0,256,256);
+    blots(g,900,['#3a3d3c','#5b5f5b','#2f3231','#6a6d67'],7,256,256);
+    blots(g,120,['#2f4028','#40522f'],10,256,256);
+  });
+  const skin=(map,o)=>new THREE.MeshLambertMaterial(Object.assign({map,color:0xdde6ff,emissive:0x0a0f18},o));
+  const facets=g=>{const f=g.index?g.toNonIndexed():g; f.computeVertexNormals(); return f;}; // hard flat faces, like the players' heads
+  const cut={alphaTest:0.45,side:THREE.DoubleSide};
+  const ground=new THREE.Mesh(new THREE.PlaneGeometry(110,110),skin(soil)); ground.rotation.x=-Math.PI/2; ground.position.set(100,-0.02,0); forest.add(ground);
+  forestSolids.push(new THREE.Box3(V(45,-1,-55),V(155,-0.02,55)));
+  for(const e of [-55.5,55.5]) forestSolids.push(new THREE.Box3(V(99.5+e,0,-56),V(100.5+e,30,56)), new THREE.Box3(V(44,0,e-0.5),V(156,30,e+0.5)));
+  const clear=(x,z)=>Math.hypot(x,z)>6&&Math.hypot(x,Math.abs(z)-23)>4.5; // open middle and start points
+  const scatter=(n,ok)=>{const out=[]; while(out.length<n){const x=(rnd()-0.5)*108, z=(rnd()-0.5)*108; if(ok(x,z)) out.push([100+x,z,0.7+rnd()*0.75,rnd()*6.3]);} return out;};
+  const many=(geo,mat,spots,y,shade=true)=>{
+    const m=new THREE.InstancedMesh(geo,mat,spots.length), o=new THREE.Object3D(), c=new THREE.Color();
+    spots.forEach(([x,z,k,turn],i)=>{
+      o.position.set(x,y*k,z); o.rotation.y=turn; o.scale.setScalar(k); o.updateMatrix(); m.setMatrixAt(i,o.matrix);
+      if(shade) m.setColorAt(i,c.setScalar(0.65+rnd()*0.5)); // no two quite the same shade
+    });
+    m.frustumCulled=false; forest.add(m);
+  };
+  const trees=scatter(190,clear);
+  many(facets(new THREE.CylinderGeometry(0.2,0.36,6.6,6,1,true)),skin(bark),trees,3.3);
+  [[2,2.4,4.5],[1.5,2.2,5.9],[0.95,1.9,7.2]].forEach(([r,h,y],i)=>
+    many(facets(new THREE.ConeGeometry(r,h,7)),skin(needles),trees.map(([x,z,k,t])=>[x,z,Math.max(k,0.95),t+i*1.3]),y));
+  for(const [x,z,k] of trees) forestSolids.push(new THREE.Box3(V(x-0.25*k,0,z-0.25*k),V(x+0.25*k,4*k,z+0.25*k)));
+  const tuft=new THREE.PlaneGeometry(0.7,0.45), tufts=scatter(1100,()=>true);
+  for(const turn of [0,Math.PI/2]) many(tuft,skin(blade,cut),tufts.map(([x,z,k,t])=>[x,z,k,t+turn]),0.21);
+  const rocks=scatter(55,clear);
+  many(facets(new THREE.DodecahedronGeometry(0.6,0).scale(1,0.6,0.8)),skin(stone),rocks,0.15);
+  const boulders=scatter(28,clear); // big enough to hide behind
+  many(facets(new THREE.DodecahedronGeometry(1.5,0).scale(1,0.85,0.9)),skin(stone),boulders,0.8);
+  for(const [x,z,k] of boulders) forestSolids.push(new THREE.Box3(V(x-1.05*k,0,z-1.05*k),V(x+1.05*k,1.8*k,z+1.05*k)));
+  const dots=[];
+  for(let i=0;i<600;i++){const a=rnd()*Math.PI*2, up=0.08+rnd()*0.9, r=Math.sqrt(1-up*up); dots.push(100+Math.cos(a)*r*85,up*85,Math.sin(a)*r*85);}
+  const sky=new THREE.BufferGeometry(); sky.setAttribute('position',new THREE.Float32BufferAttribute(dots,3));
+  forest.add(new THREE.Points(sky,new THREE.PointsMaterial({color:0xcfd8ee,size:1.5,sizeAttenuation:false})));
+  const face=tex(256,128,g=>{g.fillStyle='#ecead8'; g.fillRect(0,0,256,128); blots(g,110,['#cfccba','#bdbaaa','#dedbc8'],11,256,128);});
+  const moon=new THREE.Mesh(facets(new THREE.IcosahedronGeometry(2.5,1)),new THREE.MeshBasicMaterial({map:face})); moon.position.set(130,35,-45); forest.add(moon);
+  const halo=tex(128,128,g=>{const f=g.createRadialGradient(64,64,8,64,64,64); f.addColorStop(0,'rgba(200,215,255,0.5)'); f.addColorStop(1,'rgba(200,215,255,0)'); g.fillStyle=f; g.fillRect(0,0,128,128);});
+  const glow=new THREE.Sprite(new THREE.SpriteMaterial({map:halo,transparent:true,depthWrite:false})); glow.position.copy(moon.position); glow.scale.set(18,18,1); forest.add(glow);
+}
+// Living grass: a patch that travels with you, sways in the wind and parts around your hands
+const GRASS=26, grassU={time:{value:0},centre:{value:V()},handA:{value:V(0,9,0)},handB:{value:V(0,9,0)}};
+{
+  const pos=[], up=[], geo=new THREE.InstancedBufferGeometry();
+  for(let b=0;b<6;b++){ // one clump: six bent, tapering blades
+    const a=b*2.4, cx=Math.cos(a)*0.09*(b%3), cz=Math.sin(a)*0.09*(b%3), dx=Math.cos(a+1.6), dz=Math.sin(a+1.6), tall=0.26+(b*37%10)/45;
+    const p=(t,side)=>{const w=0.018*(1-t)*side, lean=t*t*0.12; return [cx+dx*w+Math.cos(a)*lean, t*tall, cz+dz*w+Math.sin(a)*lean];};
+    for(let i=0;i<3;i++){const t=i/3, n=(i+1)/3; for(const [q,side] of [[t,-1],[t,1],[n,1],[t,-1],[n,1],[n,-1]]){pos.push(...p(q,side)); up.push(q);}}
+  }
+  const spots=new Float32Array(4200*3);
+  for(let i=0;i<4200;i++) spots.set([Math.random()*GRASS,Math.random()*GRASS,Math.random()],i*3);
+  geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3)); geo.setAttribute('up',new THREE.Float32BufferAttribute(up,1));
+  geo.setAttribute('spot',new THREE.InstancedBufferAttribute(spots,3)); geo.instanceCount=4200;
+  const mat=new THREE.ShaderMaterial({uniforms:grassU,side:THREE.DoubleSide,vertexShader:`
+    attribute float up; attribute vec3 spot; uniform float time; uniform vec3 centre,handA,handB; varying vec3 col;
+    void push(inout vec3 w, vec3 hand){
+      vec2 d=w.xz-hand.xz; float l=length(d);
+      float near=(1.0-smoothstep(0.1,0.65,l))*(1.0-smoothstep(0.35,0.8,hand.y));
+      w.xz+=d/max(l,0.001)*near*0.45*up; w.y*=1.0-near*0.75*up;
+    }
+    void main(){
+      vec2 at=mod(spot.xy-centre.xz+${GRASS/2}.0,${GRASS}.0)-${GRASS/2}.0+centre.xz;
+      float fade=1.0-smoothstep(${GRASS/2-4}.0,${GRASS/2}.0,distance(at,centre.xz));
+      float turn=spot.z*6.28, k=(0.7+spot.z*0.7)*fade;
+      vec3 p=position*k; p.xz=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*p.xz;
+      vec3 w=p+vec3(at.x,0.0,at.y);
+      float wave=sin(time*1.8+at.x*0.55+at.y*0.35)+0.5*sin(time*3.3+at.x*1.3-at.y*0.9);
+      w.xz+=vec2(0.09,0.05)*wave*up*up*fade;
+      push(w,handA); push(w,handB);
+      col=mix(vec3(0.03,0.08,0.04),vec3(0.22,0.38,0.18),up)*(0.75+spot.z*0.5)*(1.0+0.12*wave*up);
+      gl_Position=projectionMatrix*viewMatrix*vec4(w,1.0);
+    }`,fragmentShader:`varying vec3 col; void main(){gl_FragColor=vec4(col,1.0);}`});
+  const grass=new THREE.Mesh(geo,mat); grass.frustumCulled=false; forest.add(grass);
+}
+const inGrass=p=>p.y<0.45;
+const rustleWas=[V(),V()]; let rustleAt=[0,0];
+function rustle(strength){ // dry blades brushing: a few quick papery swishes
+  swish(5200+Math.random()*2500,2200,0.16,0.22*strength);
+  swish(3200+Math.random()*1500,1200,0.24,0.16*strength);
+}
+function grassTick(dt){
+  if(!forest.visible||where!=='bunker') return;
+  grassU.time.value=performance.now()/1000; grassU.centre.value.copy(headPos);
+  hands.forEach((h,i)=>{
+    const p=h.mesh.position; (i?grassU.handB:grassU.handA).value.copy(p);
+    const speed=dt>0?p.distanceTo(rustleWas[i])/dt:0; rustleWas[i].copy(p);
+    if(ac&&inGrass(p)&&speed>0.35&&performance.now()>rustleAt[i]){rustleAt[i]=performance.now()+140; rustle(Math.min(1,0.4+speed/3));}
+  });
+}
+const daySky=scene.background.clone(), nightSky=new THREE.Color(0x0b1426);
+let mapShown='bunker';
+const forestOn={value:0};
+let bunkerParts=[], bunkerBoxes=[]; // filled once everything is built
+function setMap(map){
+  map=map==='forest'?'forest':'bunker';
+  if(map===mapShown) return;
+  const out=map==='forest';
+  if(out) doors.forEach(d=>showDoor(d,0,0)); // leave them shut for next time
+  mapShown=map; forestOn.value=out?1:0;
+  forest.visible=out; scene.background.copy(out?nightSky:daySky);
+  if(out){
+    bunkerParts.forEach(o=>scene.remove(o));
+    bunkerBoxes.forEach(b=>{const i=solids.indexOf(b); if(i>=0) solids.splice(i,1);});
+    solids.push(...forestSolids);
+  } else {
+    forestSolids.forEach(b=>solids.splice(solids.indexOf(b),1));
+    bunkerParts.forEach(o=>scene.add(o));
+    solids.push(...bunkerBoxes.filter(b=>!solids.includes(b)));
+  }
+}
 const bunkerLight=new THREE.PointLight(0xffd9a0,0.35,60); bunkerLight.position.set(100,4,0); scene.add(bunkerLight);
 // cover: [width, height, depth, x, z]
 for(const [w,h,d,x,z] of [[9,5,0.7,-7,-5],[9,5,0.7,7,5],[0.7,5,8,4,-10],[0.7,5,8,-4,10],[5,5,0.7,9,-4],[5,5,0.7,-9,4],[1.2,5,1.2,-10,-11],[1.2,5,1.2,10,11],[1.2,5,1.2,0,-6],[1.2,5,1.2,0,6]])
@@ -2622,6 +2798,7 @@ for(const x of [-17,0,17]) for(const z of [-17,0,17]){
   deco(new THREE.CylinderGeometry(0.015,0.015,0.9,5),metalDark,100+x,4.55,z);
   deco(new THREE.ConeGeometry(0.35,0.3,12,1,true),metalDark,100+x,4,z).material.side=THREE.DoubleSide;
 }
+// (forest map is built below)
 // Doors: survivors slap the button to open or close. Raddish has to break them with 3 hits
 const hazard=paint('#c8a018',g=>{g.fillStyle='#181818'; for(let x=-256;x<256;x+=64){g.beginPath(); g.moveTo(x,256); g.lineTo(x+32,256); g.lineTo(x+288,0); g.lineTo(x+256,0); g.fill();}});
 const btnMat=new THREE.MeshBasicMaterial({color:0xd03028});
@@ -2665,12 +2842,13 @@ function ambience(){
   }
   const inside=where==='bunker'&&renderer.xr.isPresenting;
   hum.gain.setTargetAtTime(inside?0.05:0,ac.currentTime,0.5);
-  if(inside&&performance.now()>dripAt){
+  if(inside&&mapShown==='bunker'&&performance.now()>dripAt){
     dripAt=performance.now()+1500+Math.random()*4000;
     voice('sine',1500+Math.random()*500,600,0.05,0.09);
   }
 }
 function showDoor(d,open,hits){
+  if(mapShown!=='bunker') return;
   const shape=hits>=3?'broken':open?'open':'shut'+hits;
   if(shape===d.shape) return;
   if(d.shape&&ac&&where==='bunker') doorSound(d,shape);
@@ -2685,6 +2863,7 @@ function showDoor(d,open,hits){
 doors.forEach(d=>showDoor(d,0,0));
 let presses=[0,0,0,0], knocks=[0,0,0,0], pressSeen={};
 function hitDoor(d,i){
+  if(mapShown!=='bunker') return;
   if(!d.shape.startsWith('shut')||performance.now()<d.hitAt) return;
   d.hitAt=performance.now()+700; knocks[i]++;
 }
@@ -2725,14 +2904,17 @@ function drawHud(me){
   if(g.p==='over') label2(g.win,40);
   if(g.p==='spin'){
     label2('Intermission '+sec,40);
-    const n=g.ids.length, a=Math.PI*2/n;
-    const rot=-Math.PI/2-(g.ids.indexOf(g.pick)+0.5)*a-12*Math.PI*(left/10000)**3;
+    const names=left>6000, ids=Object.keys(MAPS);
+    const list=names?g.names:ids.map(k=>MAPS[k]), win=names?g.ids.indexOf(g.pick):ids.indexOf(g.map);
+    const t=names?Math.max(0,(left-7000)/7000):Math.max(0,(left-1500)/4500); // each wheel stops, then holds a moment
+    const n=list.length, a=Math.PI*2/n, rot=-Math.PI/2-(win+0.5)*a-12*Math.PI*t**3;
     for(let i=0;i<n;i++){
       hg.beginPath(); hg.moveTo(256,286); hg.arc(256,286,190,rot+i*a,rot+(i+1)*a); hg.closePath();
-      hg.fillStyle=i%2?'#55282a':'#465466'; if(n%2&&i===n-1) hg.fillStyle='#776b66'; hg.fill();
-      hg.save(); hg.translate(256,286); hg.rotate(rot+(i+0.5)*a); hg.fillStyle='#fff'; hg.fillText(g.names[i],110,0); hg.restore();
+      hg.fillStyle=names?(i%2?'#55282a':'#465466'):(ids[i]==='forest'?'#1f4a30':'#4a4a50'); if(names&&n%2&&i===n-1) hg.fillStyle='#776b66'; hg.fill();
+      hg.save(); hg.translate(256,286); hg.rotate(rot+(i+0.5)*a); hg.fillStyle='#fff'; hg.fillText(list[i],110,0); hg.restore();
     }
     hg.fillStyle='#fff'; hg.beginPath(); hg.moveTo(236,70); hg.lineTo(276,70); hg.lineTo(256,115); hg.fill();
+    label2(names?'Who is the killer?':'Which map?',494);
   }
   if(g.p==='round'){
     label2(Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0'),40);
@@ -2769,7 +2951,7 @@ function feelPain(d){ // d: 0 unhurt, 1 out
 }
 
 // Rounds. The player who has been in the room longest runs the game
-const fresh=()=>({p:'wait',end:0,pick:'',ids:[],names:[],dead:[],hurt:{},open:[0,0,0,0],door:[0,0,0,0],lamps:0,n:0,win:''});
+const fresh=()=>({p:'wait',end:0,pick:'',ids:[],names:[],map:'bunker',dead:[],hurt:{},open:[0,0,0,0],door:[0,0,0,0],lamps:0,n:0,win:''});
 let game=fresh(), joinedAt=0, victims={}, shown={}, lastBlade=null, lastFly=null;
 const HP=30, PUNCH=3, SWING=6, THROW=10, lastFist=[null,null], punchedAt={}, struck=new Set(); // struck: who this throw has already hit
 // Survivors can punch the killer to stun it, then have to wait before doing it again
@@ -2857,11 +3039,12 @@ function gameTick(dt){
     if(game.p==='wait'||game.p==='spin'){
       if(all.length<2) start('wait',0);
       else {
-        if(game.p==='wait'){start('spin',10000); game.ids=[];}
+        if(game.p==='wait'){start('spin',14000); game.ids=[];}
         if(game.ids.length!==all.length||!game.ids.every(here)){
           game.ids=all.map(p=>p.peer);
           game.names=all.map(p=>p.sameTab?myName:String(p.presence.n||'Player').slice(0,12));
           game.pick=game.ids[Math.random()*all.length|0];
+          game.map=Math.random()<0.5?'forest':'bunker';
         }
         if(now>=game.end){const p=all.find(p=>p.peer===game.pick); game.kind=KILLER_NAMES[p.sameTab?killerType:p.presence.kt]||'Raddish'; start('round',180000); game.dead=[]; game.hurt={}; game.open=[0,0,0,0]; game.door=[0,0,0,0]; game.lamps=0; game.n++;}
       }
@@ -2896,8 +3079,8 @@ function gameTick(dt){
   showLamps();
   doors.forEach((d,i)=>game.p==='round'?showDoor(d,game.open[i],game.door[i]):showDoor(d,0,0));
   const playing=game.p==='round' &&game.ids.includes(me)&&!game.dead.includes(me);
-  if(playing&&where!=='bunker'){victims={}; shown={}; ripped=[]; lastFist.fill(null); lastJab.fill(null); stunnedUntil=stunReadyAt=stunCount=0; stunSeen={}; presses=[0,0,0,0]; knocks=[0,0,0,0]; broke=0; pressSeen={}; lastBlade=lastFly=null; setKiller(me===game.pick); go('bunker',killer);}
-  if(!playing&&where==='bunker'){setKiller(false); go('lobby');}
+  if(playing&&where!=='bunker'){victims={}; shown={}; ripped=[]; lastFist.fill(null); lastJab.fill(null); stunnedUntil=stunReadyAt=stunCount=0; stunSeen={}; presses=[0,0,0,0]; knocks=[0,0,0,0]; broke=0; pressSeen={}; lastBlade=lastFly=null; setMap(game.map); setKiller(me===game.pick); go('bunker',killer);}
+  if(!playing&&where==='bunker'){setKiller(false); setMap('bunker'); go('lobby');}
   if(game.p==='round') for(const id of game.ids){
     const dmg=game.hurt[id]||0;
     if(dmg<=(shown[id]||0)) continue;
@@ -2959,7 +3142,7 @@ function gameTick(dt){
   }
   feelPain(playing&&!killer?(game.hurt[me]||0)/HP:0);
   drawHud(me);
-  return {yk:yankMsg,hk:hooked&&hooked.id?[hooked.id,...round(hookPoint().toArray())]:null,dp:[...presses],dh:[...knocks],lb:broke,gp:[...heldP],go:heldOff.map(v=>round(v.toArray())),rp:ripped,ch:held.some(Boolean)?[tilt.x,tilt.z]:null,j:joinedAt,rv:game.n,v:victims,G:host.sameTab?{p:game.p,left:Math.max(0,Math.round(game.end-now)),pick:game.pick,ids:game.ids,names:game.names,dead:game.dead,hurt:game.hurt,open:game.open,door:game.door,lamps:game.lamps,kind:game.kind,n:game.n,win:game.win}:null};
+  return {yk:yankMsg,hk:hooked&&hooked.id?[hooked.id,...round(hookPoint().toArray())]:null,dp:[...presses],dh:[...knocks],lb:broke,gp:[...heldP],go:heldOff.map(v=>round(v.toArray())),rp:ripped,ch:held.some(Boolean)?[tilt.x,tilt.z]:null,j:joinedAt,rv:game.n,v:victims,G:host.sameTab?{p:game.p,left:Math.max(0,Math.round(game.end-now)),pick:game.pick,ids:game.ids,names:game.names,dead:game.dead,hurt:game.hurt,open:game.open,door:game.door,lamps:game.lamps,kind:game.kind,map:game.map,n:game.n,win:game.win}:null};
 }
 
 for(const [kind,list] of [['metal',[metal,metalDark,hidden]],['concrete',[concrete,wallTex,floorTex,roofTex]],['wood',[crate,woodTex]],['sand',[burlap]]])
@@ -2970,17 +3153,174 @@ doors.forEach(d=>d.box.mat=metal);
 // Last man standing: the bunker goes dark and red, with a clock and a far-off alarm
 const lmsGlow={value:-1}; // -1 off, otherwise the strength of the red pulse
 let lmsBeat=0, lmsTicks=0, lmsSaved=null;
+function isLastStanding(){ return !!party&&where==='bunker'&&game.p==='round'&&game.ids.length>2&&game.ids.filter(id=>id!==game.pick&&!game.dead.includes(id)).length===1; }
 function lastStanding(){
-  const on=!!party&&where==='bunker'&&game.p==='round'&&game.ids.length>2&&game.ids.filter(id=>id!==game.pick&&!game.dead.includes(id)).length===1;
+  const on=isLastStanding();
   const now=performance.now();
   lmsGlow.value=on?0.55+0.45*Math.sin(now/1000*Math.PI):-1;
   const lights=scene.children.filter(o=>o.isHemisphereLight||o.isDirectionalLight);
   if(!lmsSaved) lmsSaved=lights.map(l=>l.intensity);
   lights.forEach((l,i)=>{l.intensity=lmsSaved[i]*(on?0.5:1); if(l.isHemisphereLight) l.color.set(on?0xff3020:0xffffff);});
-  if(!on||!ac||now<lmsBeat) return;
+  if(!on||!ac||musicOn||now<lmsBeat) return; // the tick-tock stands in when music is off
   lmsBeat=now+1000; lmsTicks++;
   voice('square',lmsTicks%2?2100:1600,900,0.035,0.04); // tick, tock
   if(lmsTicks%2) voice('sawtooth',520,700,0.025,0.8,0.1); // faint alarm
+}
+// Chase music. Each killer has its own theme in four layers that stack up as they get closer:
+// 1 heartbeat and drone, 2 ticking, 3 bass, 4 the full chase (they're close and can see you)
+const hz=(root,n)=>root*Math.pow(2,n/12);
+function mNote(out,type,from,vol,t,len,to=from){
+  const o=ac.createOscillator(), g=ac.createGain();
+  o.type=type; o.frequency.setValueAtTime(from,t); if(to!==from) o.frequency.exponentialRampToValueAtTime(to,t+len);
+  g.gain.setValueAtTime(0.001,t); g.gain.linearRampToValueAtTime(vol,t+0.008); g.gain.exponentialRampToValueAtTime(0.001,t+len);
+  o.connect(g).connect(out); o.start(t); o.stop(t+len+0.02);
+}
+function mHiss(out,type,freq,vol,t,len){
+  const n=ac.createBufferSource(), f=ac.createBiquadFilter(), g=ac.createGain();
+  n.buffer=noise; f.type=type; f.frequency.value=freq;
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(0.001,t+len);
+  n.connect(f).connect(g).connect(out); n.start(t,Math.random()*0.5); n.stop(t+len);
+}
+const mKick=(out,t,v)=>mNote(out,'sine',130,v,t,0.22,38);
+const _=null;
+const THEMES={
+  // Raddish: a heavy industrial stomp with anvil hits
+  Raddish:{step:60/140/4,steps:32,play(i,t,L){
+    const r=41.2, b=i%16;
+    if(b===0||b===3) mKick(L[0],t,b?0.22:0.3);
+    if(b===0) mNote(L[0],'sawtooth',r,0.05,t,this.step*15);
+    if(i%2===0) mHiss(L[1],'highpass',7000,i%4?0.04:0.09,t,0.04);
+    if(b===14) mHiss(L[1],'bandpass',1800,0.12,t,0.12);
+    const bass=[0,_,0,0,_,0,1,_,0,_,0,0,_,3,1,_,0,_,0,0,_,0,1,_,6,_,5,_,3,_,1,_][i];
+    if(bass!==_) mNote(L[2],'sawtooth',hz(r*2,bass),0.11,t,this.step*1.4);
+    if(i%4===0) mKick(L[3],t,0.5);
+    if(b===4||b===12){mHiss(L[3],'bandpass',2200,0.3,t,0.16); mNote(L[3],'triangle',930,0.09,t,0.35); mNote(L[3],'triangle',1397,0.05,t,0.25);}
+    const lead=[12,_,_,13,_,_,12,_,8,_,_,_,7,_,8,_,12,_,_,13,_,_,15,_,18,_,17,_,13,_,12,_][i];
+    if(lead!==_){mNote(L[3],'square',hz(r*8,lead),0.06,t,this.step*2.4); mNote(L[3],'sawtooth',hz(r*4,lead)*1.008,0.07,t,this.step*2.4);}
+  }},
+  // Hanger: a lurching three-time swing, creaking rope and sour bells
+  Hanger:{step:60/104/3,steps:24,play(i,t,L){
+    const r=49, b=i%12;
+    if(b===0||b===2) mKick(L[0],t,b?0.2:0.3);
+    if(b===0){mNote(L[0],'triangle',r,0.12,t,this.step*11); mNote(L[0],'sine',r*1.02,0.08,t,this.step*11);}
+    if(b%3===0) mHiss(L[1],'bandpass',3200,0.09,t,0.05);
+    if(b===8) mNote(L[1],'sawtooth',180,0.04,t,this.step*4,265);
+    const bass=[0,_,_,7,_,7,0,_,_,6,_,6,1,_,_,8,_,8,0,_,_,6,_,5][i];
+    if(bass!==_) mNote(L[2],'square',hz(r*2,bass),0.08,t,this.step*1.6);
+    if(b===0||b===6||b===10) mKick(L[3],t,b===10?0.3:0.5);
+    if(b===3||b===9) mHiss(L[3],'highpass',2500,0.22,t,0.14);
+    if(i%2) mHiss(L[3],'highpass',8000,0.04,t,0.03);
+    const bell=[12,_,19,18,_,15,13,_,12,_,7,_,13,_,20,19,_,18,15,_,13,12,_,_][i];
+    if(bell!==_){const f=hz(r*8,bell); mNote(L[3],'sine',f,0.13,t,0.7); mNote(L[3],'sine',f*2.76,0.045,t,0.35); mNote(L[3],'sawtooth',f/2,0.035,t,this.step*1.8);}
+  }},
+  // Mimic: a broken music box over a fast, stuttering beat
+  Mimic:{step:60/168/4,steps:32,play(i,t,L){
+    const r=55, b=i%16;
+    if(b===0||b===3) mKick(L[0],t,b?0.2:0.28);
+    if(b===0) mNote(L[0],'sine',r,0.12,t,this.step*14,r*0.94);
+    if(i%4===2||b===13) mNote(L[1],'square',1800+Math.random()*900,0.025,t,0.025);
+    const bass=[0,0,_,0,_,_,6,_,0,0,_,0,_,1,_,_,0,0,_,0,_,_,6,_,5,5,_,5,_,6,7,_][i];
+    if(bass!==_) mNote(L[2],'square',hz(r*2,bass),0.07,t,this.step*0.9);
+    if(b===0||b===6||b===10) mKick(L[3],t,0.5);
+    if(b===4||b===12) mHiss(L[3],'bandpass',3000,0.3,t,0.1);
+    if(b>13) mHiss(L[3],'highpass',5000,0.12,t,0.02);
+    const box=[24,_,31,_,27,_,30,_,31,_,24,_,23,_,27,_,24,_,31,_,32,_,31,_,30,30,30,_,23,_,18,_][i];
+    if(box!==_){const n=box+(Math.random()<0.08?12:0); mNote(L[3],'triangle',hz(r*2,n),0.11,t,0.3); mNote(L[3],'sine',hz(r*4,n)*0.985,0.05,t,0.2);}
+  }},
+  // Last man standing: a three minute song in fourteen parts, then it starts again.
+  // p = choir pad, a = strings, b = bass, d: 1 soft kick, 2 war drums, 3 double time. tune: which melody
+  Last:{step:60/150/4,steps:14*128,play(i,t,L){
+    const part=Math.floor(i/128), j=i%128, bar=Math.floor(j/32), b=j%16, S=SONG[part];
+    const r=36.71*(S.lift?Math.pow(2,2/12):1); // the last chorus lifts the key
+    const [root,third]=CHORDS[S.other?1:0][bar];
+    if(S.d&&(b===0||b===3)) mKick(L[0],t,b?0.2:0.3);
+    if(S.p&&j%32===0) for(const n of [0,third,7,12]) for(const d of [0.996,1.004]) mNote(L[0],'sawtooth',hz(r*4,root+n)*d,S.p,t,this.step*34);
+    if(S.a) mNote(L[1],'sawtooth',hz(r*8,root+[0,7,12,7,third,7,12,7][j%8]),j%4?S.a*0.6:S.a,t,this.step*0.9);
+    if(S.b&&j%2===0) mNote(L[2],'square',hz(r*2,root+(j%8===6?12:0)),S.b,t,this.step*1.7);
+    if(S.d>1){
+      if(b===0||b===6||b===8||b===11||(S.d>2&&b%4===0)) mKick(L[3],t,0.5);
+      if(b===4||b===12){mHiss(L[3],'bandpass',1600,0.3,t,0.2); mHiss(L[3],'highpass',5000,0.1,t,0.3);}
+      if(S.d>2&&j%2===0) mHiss(L[3],'highpass',8000,0.05,t,0.04);
+    }
+    if(S.roll&&j>=112) mKick(L[3],t,0.12+(j-112)*0.025); // drum roll into the next part
+    if(S.tune){
+      const hit=TUNES[S.tune][bar].find(n=>n[1]===j%32);
+      if(hit){
+        const f=hz(r*8,hit[0]), len=this.step*(hit[1]===0?11:hit[1]===24?8:5);
+        if(S.bell){mNote(L[3],'sine',f*2,0.12,t,0.9); mNote(L[3],'sine',f*5.52,0.025,t,0.3);}
+        else {mNote(L[3],'square',f,0.05,t,len); mNote(L[3],'triangle',f*2,0.07,t,len); mNote(L[3],'sawtooth',f*1.006,0.045,t,len);}
+      }
+    }
+  }}
+};
+const CHORDS=[[[0,3],[-4,4],[-2,4],[-5,4]], [[5,3],[-4,4],[3,4],[-5,4]]]; // D minor, B flat, C, A and a second set for the middle
+const TUNES={
+  A:[[[12,0],[15,12],[19,16],[17,24]],[[12,0],[16,12],[19,16],[16,24]],[[14,0],[17,12],[22,16],[21,24]],[[19,0],[18,12],[14,16],[11,24]]],
+  B:[[[24,0],[20,12],[17,16],[20,24]],[[20,0],[23,12],[27,16],[23,24]],[[22,0],[19,12],[15,16],[19,24]],[[23,0],[19,12],[18,16],[19,24]]]
+};
+const SONG=[
+  {p:0.02},                                        // 0:00 the choir alone
+  {p:0.018,a:0.028,d:1},                           // strings creep in
+  {p:0.016,a:0.03,b:0.06,d:1,roll:1},              // 0:26 build
+  {p:0.016,a:0.03,b:0.075,d:2,tune:'A'},           // 0:38 first chorus
+  {p:0.016,a:0.032,b:0.075,d:2,tune:'A',roll:1},
+  {p:0.016,a:0.025,b:0.06,d:2,tune:'B',other:1},   // 1:04 second theme
+  {p:0.016,a:0.03,b:0.07,d:2,tune:'B',other:1,roll:1},
+  {p:0.022,tune:'A',bell:1},                       // 1:30 quiet: just bells
+  {p:0.018,a:0.022,d:1,tune:'A',bell:1,roll:1},
+  {p:0.016,a:0.032,b:0.08,d:3,tune:'A'},           // 1:55 double time
+  {p:0.016,a:0.032,b:0.08,d:3,tune:'B',other:1,roll:1},
+  {p:0.018,a:0.034,b:0.08,d:3,tune:'A',lift:1},    // 2:21 last chorus, up a step
+  {p:0.018,a:0.034,b:0.08,d:3,tune:'A',lift:1,roll:1},
+  {p:0.022,a:0.02,d:1,tune:'A',bell:1}             // 2:46 wind down to 2:59
+];
+const chase={theme:null,layers:null,bus:null,step:0,next:0,until:new Map(),quietAt:0};
+function chaseLevel(now){ // [theme, how many layers, loudness]
+  if(preview){ // from the computer: walks up through the layers, then fades out
+    const s=(now-preview.since)/1000;
+    const song=preview.kind==='Last'; // the full song plays through; chase themes get a 16 second taste
+    if(s<(song?180:16)) return [preview.kind,song?4:Math.min(4,1+Math.floor(s/2.5)),0.7];
+    preview=null;
+  }
+  if(musicOn&&where!=='bunker') return ['Last',4,0.2]; // quiet background music in the home room and lobby
+  const me=musicOn&&party&&where==='bunker'&&game.p==='round'&&party.peers().find(p=>p.sameTab);
+  const alive=id=>game.ids.includes(id)&&!game.dead.includes(id);
+  if(!me||!alive(me.peer)){chase.until.clear(); return [null,0,0];}
+  const spot=id=>id===me.peer?headPos:others.has(id)?others.get(id).h.position:null;
+  const killerAt=spot(game.pick);
+  if(isLastStanding()) return ['Last',4,0.75]; // one survivor left: everyone in the arena hears it
+  // every headset can see where everyone is, so each works out who is being chased
+  let near=Infinity, mine=false, any=false;
+  if(killerAt) for(const id of game.ids){
+    const at=id!==game.pick&&alive(id)&&spot(id);
+    if(!at) continue;
+    const to=at.clone().sub(killerAt), d=to.length();
+    if(d<13&&!rayCast(killerAt,to,d)) chase.until.set(id,now+5000); // carries on a little after line of sight breaks
+    if(now<(chase.until.get(id)||0)&&d<20){any=true; if(id===me.peer) mine=true;}
+    if(id===me.peer) near=d;
+  }
+  const kind=game.kind==='Mimic'||game.kind==='Hanger'?game.kind:'Raddish';
+  if(me.peer===game.pick) return [kind,any?4:0,0.7]; // the killer only hears the chase itself
+  if(mine) return [kind,4,0.7];
+  if(any) return [kind,4,0.4]; // someone else is being chased: you hear it too, more quietly
+  return [kind,near<10?3:near<18?2:near<28?1:0,0.7];
+}
+function chaseMusic(){
+  if(!ac) return;
+  const now=performance.now(), t=ac.currentTime, [kind,level,loud]=chaseLevel(now);
+  if(!chase.layers){
+    const bus=chase.bus=ac.createGain(); bus.gain.value=0.7; bus.connect(ac.destination);
+    chase.layers=[0,1,2,3].map(()=>{const g=ac.createGain(); g.gain.value=0; g.connect(bus); return g;});
+  }
+  if(level&&THEMES[kind]!==chase.theme){chase.theme=THEMES[kind]; chase.step=0; chase.next=t+0.05;}
+  chase.layers.forEach((g,i)=>g.gain.setTargetAtTime(i<level?1:0,t,i<level?0.25:0.8));
+  if(level){chase.quietAt=now+2500; chase.bus.gain.setTargetAtTime(loud,t,0.3);}
+  if(!chase.theme||now>chase.quietAt){chase.theme=null; return;}
+  if(chase.next<t) chase.next=t+0.05; // after a stall, don't pile up the missed notes
+  while(chase.next<t+0.15){
+    chase.theme.play(chase.step,chase.next,chase.layers);
+    chase.step=(chase.step+1)%chase.theme.steps; chase.next+=chase.theme.step;
+  }
 }
 // Lamps: nine in the main room, one in each door room. Killers can smash them
 const LAMPS=[];
@@ -3007,6 +3347,7 @@ function bakeLamps(){
 bakeLamps();
 let broke=0, shownLamps=0, lampPrev=null;
 function smashLamps(){ // the blade or hook, held or flying, and bare fists
+  if(mapShown!=='bunker') return;
   const a=axeState;
   const end=killerType==='mimic'?V():a.mode==='held'?tip.clone().applyQuaternion(axe.quaternion).add(axe.position):a.pos.clone();
   const line=new THREE.Line3(lampPrev&&lampPrev.distanceTo(end)<3?lampPrev:end,end), near=V();
@@ -3017,7 +3358,7 @@ function smashLamps(){ // the blade or hook, held or flying, and bare fists
   });
 }
 function showLamps(){
-  const mask=game.p==='round'?(game.lamps|broke):0;
+  const mask=game.p==='round'&&mapShown==='bunker'?(game.lamps|broke):0;
   if(mask===shownLamps) return;
   lampState.forEach((l,i)=>{
     const out=mask>>i&1;
@@ -3027,7 +3368,7 @@ function showLamps(){
   shownLamps=mask; bakeLamps();
 }
 function lampLit(shader){
-  shader.uniforms.lmsGlow=lmsGlow; shader.uniforms.lampMap={value:lampMap};
+  shader.uniforms.lmsGlow=lmsGlow; shader.uniforms.forestOn=forestOn; shader.uniforms.lampMap={value:lampMap};
   shader.vertexShader='varying vec3 vLampPos;\n'+shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
   vec4 lp=vec4(transformed,1.0);
   #ifdef USE_INSTANCING
@@ -3036,6 +3377,7 @@ function lampLit(shader){
   vLampPos=(modelMatrix*lp).xyz;`);
   shader.fragmentShader=`varying vec3 vLampPos;
   uniform float lmsGlow;
+  uniform float forestOn;
   uniform sampler2D lampMap;
   float glowAt(vec3 p,float s){vec3 d=vLampPos-p; return exp(-dot(d,d)/s);}
   float lamp(float x,float z){vec3 d=vLampPos-vec3(x,3.85,z); d.y*=0.6; return exp(-dot(d,d)/34.0);}
@@ -3044,6 +3386,7 @@ function lampLit(shader){
     float fy=(vLampPos.y-3.85)*0.6;
     l=texture2D(lampMap,(vLampPos.xz-vec2(58.0,-42.0))/84.0).r*2.0*exp(-fy*fy/34.0);
     if(lmsGlow>=0.0) gl_FragColor.rgb=gl_FragColor.rgb*(vec3(0.3,0.025,0.02)+vec3(2.6,0.12,0.08)*sqrt(min(l,1.0))*lmsGlow)+vec3(0.025,0.0,0.0)*lmsGlow;
+    else if(forestOn>0.5) gl_FragColor.rgb*=vec3(0.5,0.57,0.75);
     else gl_FragColor.rgb*=vec3(0.13,0.14,0.17)+vec3(1.25,1.0,0.68)*min(l,1.1);
   } else if(vLampPos.x>30.0){
     vec3 c=vec3(0.07,0.07,0.1);
@@ -3059,11 +3402,21 @@ function lampLit(shader){
 pool.visible=false; bunkerLight.intensity=0;
 
 away=scene.children.filter(o=>{
-  if(o===rig||o===axe||!(o.isMesh||o.isGroup)||!o.visible) return false;
+  // your hands move with you, and instanced things (sandbags, blood) report a box at the origin wherever they are
+  if(o===rig||o===axe||o===handL||o===handR||o.isInstancedMesh||!(o.isMesh||o.isGroup)||!o.visible) return false;
   o.updateMatrixWorld(true);
   const b=new THREE.Box3().setFromObject(o);
   return !b.isEmpty()&&b.max.x<50;
 });
+
+// everything that makes up the bunker, so the forest can take it out
+bunkerParts=[sacks,...scene.children.filter(o=>{
+  if(o===forest||o.isInstancedMesh||!(o.isMesh||o.isGroup)) return false;
+  o.updateMatrixWorld(true);
+  const b=new THREE.Box3().setFromObject(o);
+  return !b.isEmpty()&&b.min.x>52; // the west door room reaches back to about 58
+})];
+bunkerBoxes=solids.filter(b=>b.min.x>52);
 
 // Input and loop
 let lastTime=0, canTurn=true;
@@ -3112,7 +3465,7 @@ renderer.setAnimationLoop((time,frame)=>{
       if(stunned()){shiftRig(V(from.x-headPos.x,0,from.z-headPos.z)); velocity.x=velocity.z=0;} // no walking, only the punch moves you
       knockTick(dt);
     } follow(dt); wind(velocity.length()); gust(dt); }
-    place(); if(dt>0){updateAxe(dt); tether(dt); updateHook(dt); checkSlap(); checkTubes(); checkPoke(); syncPlayers(dt); ambience(); lastStanding(); updateDummies(dt); playerFace(); scaredFaces(); stretchHeads(); killerDummyTick(dt); drawBatches();}
+    place(); if(dt>0){updateAxe(dt); tether(dt); updateHook(dt); checkSlap(); checkTubes(); checkPoke(); syncPlayers(dt); ambience(); grassTick(dt); lastStanding(); chaseMusic(); updateDummies(dt); playerFace(); scaredFaces(); stretchHeads(); killerDummyTick(dt); drawBatches();}
   }
   renderer.render(scene,camera);
 });
@@ -3189,3 +3542,6 @@ addEventListener('resize',()=>{
   renderer.setSize(innerWidth,innerHeight);
 });
 </script>
+
+
+
